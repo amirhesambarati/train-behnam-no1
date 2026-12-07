@@ -1,0 +1,86 @@
+Removed Member From Class: ClassName=CAN Member=.
+Removed Member From Class: ClassName=power Member=.
+Removed Member From Class: ClassName=signal-light-1 Member=.
+Removed Member From Class: ClassName=signal-light-2 Member=.
+Removed Member From Class: ClassName=signal-light-3 Member=.
+Removed Member From Class: ClassName=signal-light-4 Member=.
+Removed Member From Class: ClassName=signal-light-5 Member=.
+Removed Member From Class: ClassName=signal-light-6 Member=.
+Removed Member From Class: ClassName=signal-light-7 Member=.
+Removed Member From Class: ClassName=signal-light-8 Member=.
+Removed Member From Class: ClassName=signal-light-9 Member=.
+Removed Member From Class: ClassName=signal-light-11 Member=.
+Removed Member From Class: ClassName=signal-light-12 Member=.
+Removed Member From Class: ClassName=signal-light-13 Member=.
+Removed Member From Class: ClassName=signal-light-14 Member=.
+Removed Member From Class: ClassName=signal-light-15 Member=.
+Removed Member From Class: ClassName=signal-light-16 Member=.
+Removed Member From Class: ClassName=signal-light-17 Member=.
+Removed Member From Class: ClassName=signal-light-18 Member=.
+Change Component Designator: OldDesignator=. NewDesignator=C14
+Change Component Designator: OldDesignator=. NewDesignator=J5
+Change Component Designator: OldDesignator=. NewDesignator=L1
+Change Component Designator: OldDesignator=. NewDesignator=L2
+Change Component Designator: OldDesignator=. NewDesignator=R8
+Change Component Designator: OldDesignator=. NewDesignator=R9
+Change Component Designator: OldDesignator=. NewDesignator=R10
+Change Component Designator: OldDesignator=. NewDesignator=R11
+Change Component Designator: OldDesignator=. NewDesignator=R18
+Change Component Designator: OldDesignator=. NewDesignator=R21
+Change Component Designator: OldDesignator=. NewDesignator=R31
+Change Component Designator: OldDesignator=. NewDesignator=R42
+Change Component Designator: OldDesignator=. NewDesignator=R53
+Change Component Designator: OldDesignator=. NewDesignator=R64
+Change Component Designator: OldDesignator=. NewDesignator=R75
+Change Component Designator: OldDesignator=. NewDesignator=R86
+Change Component Designator: OldDesignator=. NewDesignator=R97
+Change Component Designator: OldDesignator=. NewDesignator=R108
+Change Component Designator: OldDesignator=. NewDesignator=R119
+Change Component Designator: OldDesignator=. NewDesignator=R122
+Change Component Designator: OldDesignator=. NewDesignator=R130
+Change Component Designator: OldDesignator=. NewDesignator=R133
+Change Component Designator: OldDesignator=. NewDesignator=R141
+Change Component Designator: OldDesignator=. NewDesignator=R152
+Change Component Designator: OldDesignator=. NewDesignator=R155
+Change Component Designator: OldDesignator=. NewDesignator=R163
+Change Component Designator: OldDesignator=. NewDesignator=R166
+Change Component Designator: OldDesignator=. NewDesignator=R174
+Change Component Designator: OldDesignator=. NewDesignator=R177
+Change Component Designator: OldDesignator=. NewDesignator=R185
+Change Component Designator: OldDesignator=. NewDesignator=R188
+Change Component Designator: OldDesignator=. NewDesignator=R196
+Change Component Designator: OldDesignator=. NewDesignator=R199
+Change Component Designator: OldDesignator=. NewDesignator=R207
+Added Member To Class: ClassName=CAN Member=Component C14 CAP0805 4.7nf 50V
+Added Member To Class: ClassName=CAN Member=Component J5 CONN_ATXPWR_6
+Added Member To Class: ClassName=CAN Member=Component L1 ACM2520-102-2P-T002
+Added Member To Class: ClassName=CAN Member=Component L2 ACM2520-102-2P-T002
+Added Member To Class: ClassName=CAN Member=Component R8 RES1206 60 1%
+Added Member To Class: ClassName=CAN Member=Component R9 RES1206 60 1%
+Added Member To Class: ClassName=CAN Member=Component R10 RES1206 60 1%
+Added Member To Class: ClassName=CAN Member=Component R11 RES1206 60 1%
+Added Member To Class: ClassName=power Member=Component R18 RES1206 10K 1%
+Added Member To Class: ClassName=signal-light-1 Member=Component R21 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-2 Member=Component R31 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-3 Member=Component R42 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-4 Member=Component R53 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-5 Member=Component R64 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-6 Member=Component R75 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-7 Member=Component R86 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-8 Member=Component R97 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-9 Member=Component R108 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-10 Member=Component R119 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-11 Member=Component R130 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-11 Member=Component R133 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-12 Member=Component R141 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-13 Member=Component R152 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-13 Member=Component R155 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-14 Member=Component R163 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-14 Member=Component R166 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-15 Member=Component R174 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-15 Member=Component R177 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-16 Member=Component R185 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-16 Member=Component R188 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-17 Member=Component R196 RES1206 12K 1%
+Added Member To Class: ClassName=signal-light-17 Member=Component R199 RES1206 470 1%
+Added Member To Class: ClassName=signal-light-18 Member=Component R207 RES1206 12K 1%
