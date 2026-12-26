@@ -57,6 +57,30 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define CurrentSig1_Pin GPIO_PIN_0
+#define CurrentSig1_GPIO_Port GPIOC
+#define CurrentSig2_Pin GPIO_PIN_1
+#define CurrentSig2_GPIO_Port GPIOC
+#define CurrentSig3_Pin GPIO_PIN_2
+#define CurrentSig3_GPIO_Port GPIOC
+#define CurrentSig4_Pin GPIO_PIN_3
+#define CurrentSig4_GPIO_Port GPIOC
+#define CurrentSig5_Pin GPIO_PIN_0
+#define CurrentSig5_GPIO_Port GPIOA
+#define CurrentSig6_Pin GPIO_PIN_1
+#define CurrentSig6_GPIO_Port GPIOA
+#define CurrentSig7_Pin GPIO_PIN_2
+#define CurrentSig7_GPIO_Port GPIOA
+#define CurrentSig8_Pin GPIO_PIN_3
+#define CurrentSig8_GPIO_Port GPIOA
+#define CurrentSig9_Pin GPIO_PIN_4
+#define CurrentSig9_GPIO_Port GPIOA
+#define CurrentSig10_Pin GPIO_PIN_5
+#define CurrentSig10_GPIO_Port GPIOA
+#define CurrentSig11_Pin GPIO_PIN_6
+#define CurrentSig11_GPIO_Port GPIOA
+#define CurrentSig12_Pin GPIO_PIN_7
+#define CurrentSig12_GPIO_Port GPIOA
 #define digital_out_9_Pin GPIO_PIN_9
 #define digital_out_9_GPIO_Port GPIOD
 #define digital_out_10_Pin GPIO_PIN_10

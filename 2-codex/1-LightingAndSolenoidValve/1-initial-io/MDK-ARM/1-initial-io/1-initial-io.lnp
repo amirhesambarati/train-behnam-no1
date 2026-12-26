@@ -1,6 +1,5 @@
 --cpu=Cortex-M4.fp.sp
 "1-initial-io\startup_stm32f407xx.o"
-"1-initial-io\digital_out.o"
 "1-initial-io\main.o"
 "1-initial-io\stm32f4xx_it.o"
 "1-initial-io\stm32f4xx_hal_msp.o"
@@ -21,8 +20,6 @@
 "1-initial-io\stm32f4xx_hal_exti.o"
 "1-initial-io\stm32f4xx_hal_can.o"
 "1-initial-io\stm32f4xx_hal_spi.o"
-"1-initial-io\stm32f4xx_hal_tim.o"
-"1-initial-io\stm32f4xx_hal_tim_ex.o"
 "1-initial-io\stm32f4xx_hal_uart.o"
 "1-initial-io\stm32f4xx_hal_hcd.o"
 "1-initial-io\stm32f4xx_ll_usb.o"
