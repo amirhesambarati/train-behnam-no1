@@ -118,11 +118,10 @@ int main(void)
   MX_USB_OTG_FS_HCD_Init();
   /* USER CODE BEGIN 2 */
 	HAL_Delay(50);
-	DigitalOut_Init();
-	BoardUart_Init(&huart1); /* or NULL if no debug UART */
-	board_ready = BoardCan_Init(&hcan1, &hcan2);
-	board_ready = 1;
-	if (board_ready) CurrentSense_Init(&hadc1);
+	uart_init();
+	digital_out_init();
+	current_sense_init();
+	can_init(&hcan1, &hcan2, uart_send_can_event);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -130,11 +129,9 @@ int main(void)
   while (1)
   {
 
-	//if (board_ready) {
-    CurrentSense_Service();
-    BoardCan_Service();
-	//}
-	BoardUart_Service();
+		can_task();
+    current_sense_task();
+    uart_task();
 		
 
 		

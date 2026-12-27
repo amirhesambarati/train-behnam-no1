@@ -1,5 +1,5 @@
 6-lightingandsolenoidvalve/digital_out.o: ..\MyApp\digital_out.c \
-  ..\MyApp\digital_out.h C:\Keil_v5\ARM\ARMCLANG\include\stdint.h \
+  ..\MyApp\digital_out.h ..\Core\Inc\main.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal.h \
   ..\Core\Inc\stm32f4xx_hal_conf.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_rcc.h \
@@ -7,6 +7,7 @@
   ..\Drivers\CMSIS\Device\ST\STM32F4xx\Include\stm32f4xx.h \
   ..\Drivers\CMSIS\Device\ST\STM32F4xx\Include\stm32f407xx.h \
   ..\Drivers\CMSIS\Include\core_cm4.h \
+  C:\Keil_v5\ARM\ARMCLANG\include\stdint.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\6-LightingAndSolenoidValve\Drivers\CMSIS\Include\cmsis_version.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\6-LightingAndSolenoidValve\Drivers\CMSIS\Include\cmsis_compiler.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\6-LightingAndSolenoidValve\Drivers\CMSIS\Include\cmsis_armclang.h \
@@ -33,4 +34,5 @@
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_spi.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_uart.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_hcd.h \
-  ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_ll_usb.h
+  ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_ll_usb.h \
+  C:\Keil_v5\ARM\ARMCLANG\include\stdbool.h

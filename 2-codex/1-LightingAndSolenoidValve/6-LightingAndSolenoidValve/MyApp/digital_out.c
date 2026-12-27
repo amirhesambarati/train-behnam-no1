@@ -1,52 +1,117 @@
+/**
+ * @file    digital_out.c
+ * @brief   12 digital outputs, non-blocking GPIO control.
+ */
 #include "digital_out.h"
-#include "stm32f4xx_hal.h"
 
-/* Physical mapping from CubeMX screenshot. Clocks owned by MX_GPIO_Init. */
-static GPIO_TypeDef *const ports[DIGITAL_OUT_COUNT] = {
-    GPIOA, GPIOC, GPIOC, GPIOC, GPIOC, GPIOD,
-    GPIOD, GPIOD, GPIOD, GPIOD, GPIOD, GPIOD
+typedef struct
+{
+    GPIO_TypeDef *port;
+    uint16_t      pin;
+} do_pin_t;
+
+/* CubeMX user labels: digital_out_1 ... digital_out_12 */
+static const do_pin_t s_pins[DIGITAL_OUT_COUNT] =
+{
+    { digital_out_1_GPIO_Port,  digital_out_1_Pin  },
+    { digital_out_2_GPIO_Port,  digital_out_2_Pin  },
+    { digital_out_3_GPIO_Port,  digital_out_3_Pin  },
+    { digital_out_4_GPIO_Port,  digital_out_4_Pin  },
+    { digital_out_5_GPIO_Port,  digital_out_5_Pin  },
+    { digital_out_6_GPIO_Port,  digital_out_6_Pin  },
+    { digital_out_7_GPIO_Port,  digital_out_7_Pin  },
+    { digital_out_8_GPIO_Port,  digital_out_8_Pin  },
+    { digital_out_9_GPIO_Port,  digital_out_9_Pin  },
+    { digital_out_10_GPIO_Port, digital_out_10_Pin },
+    { digital_out_11_GPIO_Port, digital_out_11_Pin },
+    { digital_out_12_GPIO_Port, digital_out_12_Pin }
 };
-static const uint16_t pins[DIGITAL_OUT_COUNT] = {
-    GPIO_PIN_8, GPIO_PIN_9, GPIO_PIN_8, GPIO_PIN_7, GPIO_PIN_6,
-    GPIO_PIN_15, GPIO_PIN_14, GPIO_PIN_13, GPIO_PIN_9, GPIO_PIN_10,
-    GPIO_PIN_11, GPIO_PIN_12
-};
-static uint16_t command, faults, state, eligible;
-static uint8_t enabled;
 
-static void apply(void)
+static uint8_t s_desired[DIGITAL_OUT_COUNT];
+static uint8_t s_fault[DIGITAL_OUT_COUNT];
+
+static void do_write_pin(uint8_t index, uint8_t state)
 {
-    const uint16_t next = enabled ? (command & (uint16_t)~faults) : 0u;
-    const uint16_t changed = next ^ state;
-    unsigned i;
-    eligible &= (uint16_t)~changed;
-    /* Break before make for channels changing in the same command. */
-    for (i = 0; i < DIGITAL_OUT_COUNT; ++i)
-        if ((changed & (uint16_t)~next) & (1u << i))
-            HAL_GPIO_WritePin(ports[i], pins[i], GPIO_PIN_RESET);
-    for (i = 0; i < DIGITAL_OUT_COUNT; ++i)
-        if ((changed & next) & (1u << i))
-            HAL_GPIO_WritePin(ports[i], pins[i], GPIO_PIN_SET);
-    state = next;
+    if (index >= DIGITAL_OUT_COUNT)
+    {
+        return;
+    }
+    HAL_GPIO_WritePin(s_pins[index].port, s_pins[index].pin,
+                      (state != 0U) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
-void DigitalOut_Init(void)
+void digital_out_init(void)
 {
-    unsigned i;
-    for (i = 0; i < DIGITAL_OUT_COUNT; ++i)
-        HAL_GPIO_WritePin(ports[i], pins[i], GPIO_PIN_RESET);
-    command = faults = state = eligible = 0u;
-    enabled = 0u;
+    uint32_t i;
+    for (i = 0U; i < DIGITAL_OUT_COUNT; i++)
+    {
+        s_desired[i] = 0U;
+        s_fault[i]   = 0U;
+        do_write_pin((uint8_t)i, 0U);
+    }
 }
-void DigitalOut_Command(uint16_t bits)
+
+void digital_out_apply_rx(const uint8_t rx[DIGITAL_OUT_COUNT])
 {
-    command = bits & DIGITAL_OUT_MASK;
-    faults &= command; /* Only a validated command containing zero re-arms. */
-    apply();
+    uint32_t i;
+
+    if (rx == NULL)
+    {
+        return;
+    }
+
+    for (i = 0U; i < DIGITAL_OUT_COUNT; i++)
+    {
+        uint8_t value = (rx[i] != 0U) ? 1U : 0U;
+        s_desired[i] = value;
+
+        /* Receiving 0 clears the short-circuit latch for this channel. */
+        if (value == 0U)
+        {
+            s_fault[i] = 0U;
+        }
+
+        do_write_pin((uint8_t)i, (s_fault[i] != 0U) ? 0U : value);
+    }
 }
-void DigitalOut_Latch(uint16_t bits) { faults |= bits & state; apply(); }
-void DigitalOut_Permit(uint8_t permit) { enabled = permit; apply(); }
-uint16_t DigitalOut_State(void) { return state; }
-uint16_t DigitalOut_Faults(void) { return faults; }
-void DigitalOut_SampleBegin(void) { eligible = state; }
-uint16_t DigitalOut_SampleEligible(void) { return eligible; }
+
+void digital_out_report_short(uint8_t index)
+{
+    if (index >= DIGITAL_OUT_COUNT)
+    {
+        return;
+    }
+    s_fault[index] = 1U;
+    do_write_pin(index, 0U);
+}
+
+uint8_t digital_out_tx_byte(uint8_t index)
+{
+    if (index >= DIGITAL_OUT_COUNT)
+    {
+        return 0U;
+    }
+    if ((s_fault[index] != 0U) || (s_desired[index] == 0U))
+    {
+        return 0U;
+    }
+    return 1U;
+}
+
+uint8_t digital_out_get_state(uint8_t index)
+{
+    if (index >= DIGITAL_OUT_COUNT)
+    {
+        return 0U;
+    }
+    return (uint8_t)(HAL_GPIO_ReadPin(s_pins[index].port, s_pins[index].pin) == GPIO_PIN_SET);
+}
+
+bool digital_out_is_faulted(uint8_t index)
+{
+    if (index >= DIGITAL_OUT_COUNT)
+    {
+        return false;
+    }
+    return (s_fault[index] != 0U);
+}

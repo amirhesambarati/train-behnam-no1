@@ -1,251 +1,368 @@
+/**
+ * @file    can.c
+ * @brief   Interrupt driven, non-blocking CAN1/CAN2 library.
+ */
 #include "can.h"
 #include "digital_out.h"
-#include "uart.h"
 #include <string.h>
 
-#define RXQ 32u
-#define REPLYQ 16u
-#define IRQ_MASK (CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO0_OVERRUN | \
-                  CAN_IT_TX_MAILBOX_EMPTY | CAN_IT_BUSOFF | CAN_IT_ERROR_PASSIVE | \
-                  CAN_IT_ERROR_WARNING | CAN_IT_ERROR)
+/* --------------------------------------------------------------------------
+ * Private types
+ * ------------------------------------------------------------------------ */
+#define CAN_EVENT_QUEUE_SIZE   32U
 
-typedef struct { uint32_t tick; uint16_t id; uint8_t n, data[8]; } Frame;
-typedef struct {
-    CAN_HandleTypeDef *h;
-    Frame rx[RXQ];
-    volatile uint8_t head, tail, lost, off;
-    volatile uint32_t rx_dropped, error_bits;
-    uint32_t invalid, reply_dropped, tx_failed;
-    uint32_t reply[REPLYQ];
-    uint8_t rh, rt, first, part, cancelling, purge_tx;
-    volatile uint8_t active;
-    uint16_t first_bits, status;
-    uint32_t first_tick, tx_tick;
-    volatile uint32_t mb, irq_tx_tick;
-    volatile uint8_t event;
-    Frame sent;
-} Bus;
-static Bus buses[2];
-static uint16_t rx_base, tx_base;
-static uint8_t initialized, attempted;
+typedef struct
+{
+    can_bus_t bus;
+    can_dir_t dir;
+    uint32_t  id;
+    uint8_t   len;
+    uint8_t   data[8];
+} can_event_t;
 
-static uint32_t lock(void)
+typedef struct
 {
-    uint32_t p = __get_PRIMASK();
-    __disable_irq(); __DMB();
-    return p;
-}
-static void unlock(uint32_t p) { __DMB(); __set_PRIMASK(p); }
-static Bus *find(CAN_HandleTypeDef *h)
-{
-    return h == buses[0].h ? &buses[0] : h == buses[1].h ? &buses[1] : NULL;
-}
-static HAL_StatusTypeDef filter(Bus *b, uint32_t bank, uint16_t id)
-{
-    CAN_FilterTypeDef f = {0};
-    f.FilterBank = bank;
-    f.SlaveStartFilterBank = 14u;
-    f.FilterMode = CAN_FILTERMODE_IDMASK;
-    f.FilterScale = CAN_FILTERSCALE_32BIT;
-    f.FilterIdHigh = (uint32_t)id << 5;
-    f.FilterMaskIdHigh = 0xFFE0u;
-    f.FilterMaskIdLow = 0x0006u; /* Require standard ID and data frame. */
-    f.FilterFIFOAssignment = CAN_FILTER_FIFO0;
-    f.FilterActivation = CAN_FILTER_ENABLE;
-    return HAL_CAN_ConfigFilter(b->h, &f);
-}
-uint8_t BoardCan_Init(CAN_HandleTypeDef *a, CAN_HandleTypeDef *b)
-{
-    unsigned i;
-    uint32_t bank;
-    if (attempted) return initialized;
-    attempted = 1u;
-    if (a == NULL || b == NULL || a->Instance != CAN1 || b->Instance != CAN2) return 0u;
-    buses[0].h = a; buses[1].h = b;
-    rx_base = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET ? 0x120u : 0x100u;
-    tx_base = rx_base + 0x10u;
-    for (i = 0; i < 2u; ++i) {
-        bank = i * 14u;
-        if (filter(&buses[i], bank, rx_base) != HAL_OK ||
-            filter(&buses[i], bank + 1u, rx_base + 1u) != HAL_OK) return 0u;
-    }
-    for (i = 0; i < 2u; ++i)
-        if (HAL_CAN_Start(buses[i].h) != HAL_OK) return 0u;
-    for (i = 0; i < 2u; ++i)
-        if (HAL_CAN_ActivateNotification(buses[i].h, IRQ_MASK) != HAL_OK) return 0u;
-    initialized = 1u;
-    return 1u;
-}
-void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h)
-{
-    CAN_RxHeaderTypeDef hdr;
-    Frame f;
-    unsigned budget;
-    Bus *b = find(h);
-    uint8_t next;
-    if (b == NULL) return;
-    for (budget = 0u; budget < 3u && HAL_CAN_GetRxFifoFillLevel(h, CAN_RX_FIFO0) != 0u; ++budget) {
-        /* HAL clamps DLC 9..15 to 8; keep raw DLC for protocol validation. */
-        f.n = (uint8_t)(h->Instance->sFIFOMailBox[CAN_RX_FIFO0].RDTR & CAN_RDT0R_DLC);
-        if (HAL_CAN_GetRxMessage(h, CAN_RX_FIFO0, &hdr, f.data) != HAL_OK) {
-            ++b->rx_dropped; b->lost = 1u; break;
-        }
-        if (hdr.IDE != CAN_ID_STD || hdr.RTR != CAN_RTR_DATA) continue;
-        f.tick = HAL_GetTick(); f.id = (uint16_t)hdr.StdId;
-        next = (b->head + 1u) % RXQ;
-        if (next == b->tail) { ++b->rx_dropped; b->lost = 1u; continue; }
-        b->rx[b->head] = f;
-        __DMB(); b->head = next;
-    }
-}
-void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *h)
-{
-    Bus *b = find(h);
-    uint32_t e;
-    if (b == NULL) return;
-    e = HAL_CAN_GetError(h);
-    b->error_bits |= e;
-    if (e & HAL_CAN_ERROR_RX_FOV0) { ++b->rx_dropped; b->lost = 1u; }
-    if (e & HAL_CAN_ERROR_BOF) { b->lost = 1u; b->off = 1u; }
-    (void)HAL_CAN_ResetError(h);
-}
-static void tx_irq(CAN_HandleTypeDef *h, uint32_t mb, uint8_t event)
-{
-    Bus *b = find(h);
-    if (b != NULL && b->active && b->mb == mb) {
-        b->irq_tx_tick = HAL_GetTick(); b->event = event;
-    }
-}
-#define TX_CB(n) \
-void HAL_CAN_TxMailbox##n##CompleteCallback(CAN_HandleTypeDef *h) { tx_irq(h, CAN_TX_MAILBOX##n, 1u); } \
-void HAL_CAN_TxMailbox##n##AbortCallback(CAN_HandleTypeDef *h) { tx_irq(h, CAN_TX_MAILBOX##n, 2u); }
-TX_CB(0)
-TX_CB(1)
-TX_CB(2)
+    CAN_HandleTypeDef *hcan;
+    uint8_t  rx_buf[CAN_PACKET_LEN];
+    uint8_t  rx_frame_mask;      /* bit0: frame0 received, bit1: frame1 */
+    bool     packet_ready;       /* full packet waiting to be applied */
+    uint32_t rx_complete_tick;
+    bool     tx_pending;
+    uint8_t  tx_stage;           /* 0: send frame0, 1: send frame1 */
+    uint8_t  tx_buf[CAN_PACKET_LEN];
+} can_ctx_t;
 
-static uint8_t take(Bus *b, Frame *f, uint8_t *off, uint8_t *lost)
+/* --------------------------------------------------------------------------
+ * Private variables
+ * ------------------------------------------------------------------------ */
+static can_ctx_t       s_ctx[CAN_BUS_COUNT];
+static can_event_cb_t  s_event_cb;
+static uint8_t         s_mode;
+static uint32_t        s_rx_ids[CAN_BUS_COUNT][2];
+static uint32_t        s_tx_ids[CAN_BUS_COUNT][2];
+
+static can_event_t     s_queue[CAN_EVENT_QUEUE_SIZE];
+static volatile uint16_t s_q_head;
+static volatile uint16_t s_q_tail;
+
+/* --------------------------------------------------------------------------
+ * Private helpers
+ * ------------------------------------------------------------------------ */
+static void can_event_push(can_bus_t bus, can_dir_t dir,
+                           uint32_t id, const uint8_t *data, uint8_t len)
 {
-    uint8_t ok = 0u;
-    uint32_t key = lock();
-    *off = b->off; b->off = 0u;
-    *lost = b->lost; b->lost = 0u;
-    if (*lost) b->tail = b->head;
-    if (b->head != b->tail) {
-        *f = b->rx[b->tail]; b->tail = (b->tail + 1u) % RXQ; ok = 1u;
+    uint16_t next;
+    uint32_t primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    next = (uint16_t)((s_q_head + 1U) % CAN_EVENT_QUEUE_SIZE);
+    if (next != s_q_tail)
+    {
+        can_event_t *e = &s_queue[s_q_head];
+        e->bus = bus;
+        e->dir = dir;
+        e->id  = id;
+        e->len = len;
+        memcpy(e->data, data, len);
+        s_q_head = next;
     }
-    unlock(key);
-    return ok;
+
+    __set_PRIMASK(primask);
 }
-static void parse(Bus *b, const Frame *f)
+
+static void can_configure_filter(CAN_HandleTypeDef *hcan,
+                                 uint32_t bank,
+                                 uint32_t std_id)
 {
-    uint16_t bits = 0u;
-    unsigned i;
-    uint8_t next;
-    uint8_t front = f->id == rx_base;
-    if ((f->id != rx_base && f->id != rx_base + 1u) || f->n != (front ? 8u : 4u)) goto invalid;
-    for (i = 0; i < f->n; ++i) {
-        if (f->data[i] > 1u) goto invalid;
-        bits |= (uint16_t)((uint16_t)f->data[i] << i);
+    CAN_FilterTypeDef f;
+
+    memset(&f, 0, sizeof(f));
+    f.FilterBank           = bank;
+    f.FilterMode           = CAN_FILTERMODE_IDMASK;
+    f.FilterScale          = CAN_FILTERSCALE_32BIT;
+    f.FilterIdHigh         = (uint16_t)((std_id << 5U) & 0xFFFFU);
+    f.FilterIdLow          = 0U;
+    f.FilterMaskIdHigh     = (uint16_t)((0x7FFU << 5U) & 0xFFFFU);
+    f.FilterMaskIdLow      = 0U;
+    f.FilterFIFOAssignment = CAN_RX_FIFO0;
+    f.FilterActivation     = ENABLE;
+    f.SlaveStartFilterBank = 14U;
+
+    (void)HAL_CAN_ConfigFilter(hcan, &f);
+}
+
+static int can_bus_from_handle(CAN_HandleTypeDef *hcan)
+{
+    if (hcan == s_ctx[CAN_BUS_1].hcan)
+    {
+        return (int)CAN_BUS_1;
     }
-    if (front) { b->first = 1u; b->first_tick = f->tick; b->first_bits = bits; return; }
-    if (!b->first || (uint32_t)(f->tick - b->first_tick) > BOARD_CAN_FRAME_GAP_MS) goto invalid;
-    b->first = 0u;
-    DigitalOut_Command(b->first_bits | (uint16_t)(bits << 8));
-    next = (b->rh + 1u) % REPLYQ;
-    if (next == b->rt) { ++b->reply_dropped; return; }
-    b->reply[b->rh] = f->tick; b->rh = next;
-    return;
-invalid:
-    b->first = 0u; ++b->invalid;
+    if (hcan == s_ctx[CAN_BUS_2].hcan)
+    {
+        return (int)CAN_BUS_2;
+    }
+    return -1;
 }
-static void pop_reply(Bus *b) { b->rt = (b->rt + 1u) % REPLYQ; b->part = 0u; }
-static void service_tx(Bus *b, unsigned number)
+
+static bool can_send_frame(can_bus_t bus,
+                           uint32_t id,
+                           const uint8_t *data,
+                           uint8_t len)
 {
-    CAN_TxHeaderTypeDef hdr = {0};
+    CAN_TxHeaderTypeDef hdr;
+    uint32_t mailbox;
+
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.StdId              = id;
+    hdr.ExtId              = 0U;
+    hdr.IDE                = CAN_ID_STANDARD;
+    hdr.RTR                = CAN_RTR_DATA;
+    hdr.DLC                = len;
+    hdr.TransmitGlobalTime = DISABLE;
+
+    if (HAL_CAN_AddTxMessage(s_ctx[bus].hcan, &hdr, (uint8_t *)data, &mailbox) != HAL_OK)
+    {
+        return false;
+    }
+
+    can_event_push(bus, CAN_DIR_TX, id, data, len);
+    return true;
+}
+
+/* --------------------------------------------------------------------------
+ * Public API
+ * ------------------------------------------------------------------------ */
+void can_init(CAN_HandleTypeDef *hcan1,
+              CAN_HandleTypeDef *hcan2,
+              can_event_cb_t event_cb)
+{
+    uint32_t i;
+
+    memset(s_ctx, 0, sizeof(s_ctx));
+    memset(s_queue, 0, sizeof(s_queue));
+    s_q_head   = 0U;
+    s_q_tail   = 0U;
+    s_event_cb = event_cb;
+
+    s_ctx[CAN_BUS_1].hcan = hcan1;
+    s_ctx[CAN_BUS_2].hcan = hcan2;
+
+    /* Read mode pin ONLY once at startup. */
+    s_mode = (HAL_GPIO_ReadPin(CAN_MODE_GPIO_Port, CAN_MODE_Pin) == GPIO_PIN_SET) ? 1U : 0U;
+
+    if (s_mode == 0U)
+    {
+        s_rx_ids[CAN_BUS_1][0] = CAN_MODE0_RX_ID0;
+        s_rx_ids[CAN_BUS_1][1] = CAN_MODE0_RX_ID1;
+        s_tx_ids[CAN_BUS_1][0] = CAN_MODE0_TX_ID0;
+        s_tx_ids[CAN_BUS_1][1] = CAN_MODE0_TX_ID1;
+
+        s_rx_ids[CAN_BUS_2][0] = CAN_MODE0_RX_ID0;
+        s_rx_ids[CAN_BUS_2][1] = CAN_MODE0_RX_ID1;
+        s_tx_ids[CAN_BUS_2][0] = CAN_MODE0_TX_ID0;
+        s_tx_ids[CAN_BUS_2][1] = CAN_MODE0_TX_ID1;
+    }
+    else
+    {
+        s_rx_ids[CAN_BUS_1][0] = CAN_MODE1_RX_ID0;
+        s_rx_ids[CAN_BUS_1][1] = CAN_MODE1_RX_ID1;
+        s_tx_ids[CAN_BUS_1][0] = CAN_MODE1_TX_ID0;
+        s_tx_ids[CAN_BUS_1][1] = CAN_MODE1_TX_ID1;
+
+        s_rx_ids[CAN_BUS_2][0] = CAN_MODE1_RX_ID0;
+        s_rx_ids[CAN_BUS_2][1] = CAN_MODE1_RX_ID1;
+        s_tx_ids[CAN_BUS_2][0] = CAN_MODE1_TX_ID0;
+        s_tx_ids[CAN_BUS_2][1] = CAN_MODE1_TX_ID1;
+    }
+
+    /* Exact-match filters for the two RX IDs of each bus. */
+    can_configure_filter(hcan1, CAN1_FILTER_BANK_0, s_rx_ids[CAN_BUS_1][0]);
+    can_configure_filter(hcan1, CAN1_FILTER_BANK_1, s_rx_ids[CAN_BUS_1][1]);
+    can_configure_filter(hcan2, CAN2_FILTER_BANK_0, s_rx_ids[CAN_BUS_2][0]);
+    can_configure_filter(hcan2, CAN2_FILTER_BANK_1, s_rx_ids[CAN_BUS_2][1]);
+
+    for (i = 0U; i < (uint32_t)CAN_BUS_COUNT; i++)
+    {
+        (void)HAL_CAN_Start(s_ctx[i].hcan);
+        (void)HAL_CAN_ActivateNotification(
+            s_ctx[i].hcan,
+            CAN_IT_RX_FIFO0_MSG_PENDING |
+            CAN_IT_ERROR |
+            CAN_IT_BUSOFF |
+            CAN_IT_LAST_ERROR_CODE);
+    }
+}
+
+void can_task(void)
+{
     uint32_t now = HAL_GetTick();
-    uint32_t key, dt, mailbox, stamp = 0u;
-    uint8_t event = 0u, bad;
-    unsigned i;
-    if (b->active) {
-        key = lock();
-        event = b->event;
-        stamp = b->irq_tx_tick;
-        if (event == 0u && (b->purge_tx || (uint32_t)(now - b->tx_tick) >= BOARD_CAN_TX_BUDGET_MS)) {
-            if (!b->cancelling) {
-                b->cancelling = 1u;
-                /* TSR has write-one-to-clear completion bits: no read-modify-write. */
-                b->h->Instance->TSR = b->mb == CAN_TX_MAILBOX0 ? CAN_TSR_ABRQ0 :
-                    b->mb == CAN_TX_MAILBOX1 ? CAN_TSR_ABRQ1 : CAN_TSR_ABRQ2;
+    uint32_t i;
+
+    /* Drain RX/TX events and forward them to the UART logger (non-ISR). */
+    while (s_q_tail != s_q_head)
+    {
+        can_event_t ev = s_queue[s_q_tail];
+        s_q_tail = (uint16_t)((s_q_tail + 1U) % CAN_EVENT_QUEUE_SIZE);
+        if (s_event_cb != NULL)
+        {
+            s_event_cb(ev.bus, ev.dir, ev.id, ev.data, ev.len);
+        }
+    }
+
+    for (i = 0U; i < (uint32_t)CAN_BUS_COUNT; i++)
+    {
+        can_ctx_t *c = &s_ctx[i];
+
+        /* Apply a freshly completed packet to the digital outputs. */
+        if (c->packet_ready)
+        {
+            c->packet_ready = false;
+            digital_out_apply_rx(c->rx_buf);
+        }
+
+        /* Wait 10 ms after the packet was completed, then transmit. */
+        if (c->tx_pending && ((now - c->rx_complete_tick) >= CAN_TX_DELAY_MS))
+        {
+            if (c->tx_stage == 0U)
+            {
+                uint8_t j;
+                for (j = 0U; j < CAN_PACKET_LEN; j++)
+                {
+                    c->tx_buf[j] = digital_out_tx_byte(j);
+                }
+
+                if (can_send_frame((can_bus_t)i, s_tx_ids[i][0],
+                                   c->tx_buf, CAN_FRAME0_LEN))
+                {
+                    c->tx_stage = 1U;
+                }
             }
-            /* Do not recycle this mailbox while an old completion IRQ is pending. */
-            if (!HAL_CAN_IsTxMessagePending(b->h, b->mb) &&
-                !(b->h->Instance->TSR & (CAN_TSR_RQCP0 | CAN_TSR_RQCP1 | CAN_TSR_RQCP2)))
-                event = 2u;
+            else
+            {
+                if (can_send_frame((can_bus_t)i, s_tx_ids[i][1],
+                                   &c->tx_buf[CAN_FRAME0_LEN], CAN_FRAME1_LEN))
+                {
+                    c->tx_pending = false;
+                    c->tx_stage   = 0U;
+                }
+            }
         }
-        if (event != 0u) { b->active = 0u; b->event = 0u; }
-        unlock(key);
-        if (event == 0u) return;
-        if (event == 1u)
-            BoardUart_CanFrame(number, 1u, b->sent.id, b->sent.n, b->sent.data, stamp);
-        bad = (uint8_t)(event != 1u || b->purge_tx || b->cancelling);
-        if (bad) ++b->tx_failed;
-        if (b->purge_tx) { b->purge_tx = 0u; b->part = 0u; }
-        else if (bad || b->part != 0u) pop_reply(b);
-        else b->part = 1u;
-    } else if (b->purge_tx) { b->purge_tx = 0u; b->part = 0u; }
-    if (b->rt == b->rh || (b->h->Instance->ESR & CAN_ESR_BOFF) != 0u) return;
-    dt = (uint32_t)(now - b->reply[b->rt]);
-    if (dt < BOARD_CAN_REPLY_MS) return;
-    if (dt >= BOARD_CAN_REPLY_MS + BOARD_CAN_TX_BUDGET_MS) {
-        if (b->part) ++b->tx_failed; else ++b->reply_dropped;
-        pop_reply(b); return;
     }
-    if (!b->part) b->status = DigitalOut_State();
-    memset(b->sent.data, 0, sizeof b->sent.data);
-    b->sent.id = tx_base + b->part;
-    b->sent.n = b->part ? 4u : 8u;
-    for (i = 0; i < b->sent.n; ++i)
-        b->sent.data[i] = (uint8_t)((b->status >> (i + (b->part ? 8u : 0u))) & 1u);
-    hdr.StdId = b->sent.id; hdr.IDE = CAN_ID_STD; hdr.RTR = CAN_RTR_DATA; hdr.DLC = b->sent.n;
-    key = lock();
-    if (!b->off && HAL_CAN_GetTxMailboxesFreeLevel(b->h) != 0u &&
-        HAL_CAN_AddTxMessage(b->h, &hdr, b->sent.data, &mailbox) == HAL_OK) {
-        b->mb = mailbox;
-        b->tx_tick = now; b->event = 0u; b->cancelling = 0u; b->active = 1u;
-    }
-    unlock(key);
 }
-void BoardCan_Service(void)
+
+uint8_t can_get_mode(void)
 {
-    Frame f;
-    uint8_t off, lost, has;
-    unsigned i, n;
-    Bus *b;
-    if (!initialized) return;
-    for (n = 0; n < 4u; ++n) for (i = 0; i < 2u; ++i) {
-        b = &buses[i];
-        has = take(b, &f, &off, &lost);
-        if (lost) b->first = 0u;
-        if (off) {
-            b->reply_dropped += (b->rh + REPLYQ - b->rt) % REPLYQ;
-            b->rt = b->rh; b->purge_tx = 1u;
+    return s_mode;
+}
+
+bool can_is_tx_pending(can_bus_t bus)
+{
+    if ((uint32_t)bus >= (uint32_t)CAN_BUS_COUNT)
+    {
+        return false;
+    }
+    return s_ctx[bus].tx_pending;
+}
+
+void can_get_last_rx(can_bus_t bus, uint8_t out[CAN_PACKET_LEN])
+{
+    if (((uint32_t)bus < (uint32_t)CAN_BUS_COUNT) && (out != NULL))
+    {
+        memcpy(out, s_ctx[bus].rx_buf, CAN_PACKET_LEN);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * HAL callbacks (interrupt context)
+ * ------------------------------------------------------------------------ */
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
+{
+    int b = can_bus_from_handle(hcan);
+    CAN_RxHeaderTypeDef hdr;
+    uint8_t data[8];
+
+    if (b < 0)
+    {
+        return;
+    }
+
+    while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0U)
+    {
+        uint8_t idx;
+        uint8_t expected_len;
+        uint8_t k;
+        bool valid;
+
+        if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &hdr, data) != HAL_OK)
+        {
+            break;
         }
-        if (has) {
-            BoardUart_CanFrame(i + 1u, 0u, f.id, f.n, f.data, f.tick);
-            parse(b, &f);
+
+        if ((hdr.IDE != CAN_ID_STANDARD) || (hdr.RTR != CAN_RTR_DATA))
+        {
+            continue;
+        }
+
+        if (hdr.StdId == s_rx_ids[b][0])
+        {
+            idx = 0U;
+            expected_len = CAN_FRAME0_LEN;
+        }
+        else if (hdr.StdId == s_rx_ids[b][1])
+        {
+            idx = 1U;
+            expected_len = CAN_FRAME1_LEN;
+        }
+        else
+        {
+            continue;
+        }
+
+        if (hdr.DLC != expected_len)
+        {
+            continue;
+        }
+
+        /* Data bytes must be exactly 0 or 1. */
+        valid = true;
+        for (k = 0U; k < expected_len; k++)
+        {
+            if (data[k] > 1U)
+            {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid)
+        {
+            continue;
+        }
+
+        memcpy(&s_ctx[b].rx_buf[(idx == 0U) ? 0U : CAN_FRAME0_LEN],
+               data, expected_len);
+        s_ctx[b].rx_frame_mask |= (uint8_t)(1U << idx);
+
+        can_event_push((can_bus_t)b, CAN_DIR_RX, hdr.StdId, data, expected_len);
+
+        if (s_ctx[b].rx_frame_mask == 0x03U)
+        {
+            s_ctx[b].rx_frame_mask     = 0U;
+            s_ctx[b].packet_ready      = true;
+            s_ctx[b].rx_complete_tick  = HAL_GetTick();
+            s_ctx[b].tx_pending        = true;
+            s_ctx[b].tx_stage          = 0U;
         }
     }
-    for (i = 0; i < 2u; ++i) service_tx(&buses[i], i + 1u);
 }
-BoardCanStats BoardCan_GetStats(unsigned bus)
+
+void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan)
 {
-    BoardCanStats s = {0};
-    Bus *b;
-    uint32_t key;
-    if (bus < 1u || bus > 2u) return s;
-    b = &buses[bus - 1u]; key = lock();
-    s.rx_dropped = b->rx_dropped; s.invalid = b->invalid;
-    s.reply_dropped = b->reply_dropped; s.tx_failed = b->tx_failed;
-    s.error_bits = b->error_bits;
-    unlock(key); return s;
+    /* Automatic bus-off management is enabled in CubeMX; HAL recovers the bus.
+       Re-activate RX notification defensively if the peripheral was restarted. */
+    if (HAL_CAN_GetState(hcan) == HAL_CAN_STATE_READY)
+    {
+        (void)HAL_CAN_ActivateNotification(hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
+    }
 }

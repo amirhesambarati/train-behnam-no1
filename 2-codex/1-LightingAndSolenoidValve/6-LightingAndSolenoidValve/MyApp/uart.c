@@ -1,89 +1,170 @@
+/**
+ * @file    uart.c
+ * @brief   Non-blocking debug UART (USART1, 115200 8N1) with ring buffer.
+ */
 #include "uart.h"
-
-#if BOARD_UART_DEBUG
+#include "current_sense.h"
+#include <stdio.h>
 #include <string.h>
-#include "digital_out.h"
-#define UQ 32u
-/* 8-digit tick, " ADC", up to 6 chars per uint16_t, and CRLF. */
-#define LINE_MAX (14u + 6u * DIGITAL_OUT_COUNT)
-static UART_HandleTypeDef *port;
-static uint8_t queue[UQ][LINE_MAX], len[UQ], out[LINE_MAX];
-static uint8_t head, tail;
-static volatile uint8_t busy;
-static uint32_t dropped;
-static void hex(uint8_t **p, uint32_t v, unsigned n)
+
+extern UART_HandleTypeDef huart1;
+
+#define UART_RING_SIZE   2048U
+#define UART_LINE_MAX    256U
+
+static uint8_t          s_ring[UART_RING_SIZE];
+static volatile uint16_t s_head;
+static volatile uint16_t s_tail;
+static volatile uint16_t s_tx_len;
+static volatile uint8_t  s_tx_busy;
+static uint32_t          s_last_log_tick;
+
+/* --------------------------------------------------------------------------
+ * Ring buffer
+ * ------------------------------------------------------------------------ */
+static void uart_ring_push(const uint8_t *data, uint16_t len)
 {
-    static const char digits[] = "0123456789ABCDEF";
-    while (n != 0u) { --n; *(*p)++ = (uint8_t)digits[(v >> (4u*n)) & 15u]; }
-}
-void BoardUart_Init(UART_HandleTypeDef *h)
-{
-    port = h; head = tail = busy = 0u; dropped = 0u;
-}
-void BoardUart_CanFrame(unsigned bus, uint8_t tx, uint16_t id,
-                       uint8_t n, const uint8_t *data, uint32_t tick)
-{
-    uint8_t *p;
-    unsigned i;
-    const uint8_t next = (head + 1u) % UQ;
-    if (port == NULL) return;
-    if (next == tail) { ++dropped; return; }
-    if (n > 8u) n = 8u;
-    p = queue[head];
-    hex(&p, tick, 8u); *p++=' ';
-    *p++='C'; *p++='A'; *p++='N'; *p++=(uint8_t)('0'+bus); *p++=' ';
-    *p++=tx?'T':'R'; *p++='X'; *p++=' ';
-    hex(&p,id,3u); *p++=' '; hex(&p,n,1u);
-    for (i=0; i<n; ++i) { *p++=' '; hex(&p,data[i],2u); }
-    *p++='\r'; *p++='\n';
-    len[head] = (uint8_t)(p - queue[head]); head = next;
-}
-void BoardUart_AdcSamples(const uint16_t *values, uint32_t tick)
-{
-    uint8_t *p;
-    unsigned i, n;
-    uint16_t v;
-    uint8_t digits[5];
-    const uint8_t next = (head + 1u) % UQ;
-    if (port == NULL) return;
-    if (next == tail) { ++dropped; return; }
-    p = queue[head];
-    hex(&p, tick, 8u); *p++ = ' ';
-    *p++ = 'A'; *p++ = 'D'; *p++ = 'C';
-    for (i = 0u; i < DIGITAL_OUT_COUNT; ++i) {
-        *p++ = ' ';
-        v = values[i]; n = 0u;
-        do {
-            digits[n++] = (uint8_t)('0' + v % 10u);
-            v /= 10u;
-        } while (v != 0u);
-        while (n != 0u) *p++ = digits[--n];
+    uint16_t i;
+    uint32_t primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    for (i = 0U; i < len; i++)
+    {
+        uint16_t next = (uint16_t)((s_head + 1U) % UART_RING_SIZE);
+        if (next == s_tail)
+        {
+            break; /* buffer full: drop remaining bytes, never block */
+        }
+        s_ring[s_head] = data[i];
+        s_head = next;
     }
-    *p++ = '\r'; *p++ = '\n';
-    len[head] = (uint8_t)(p - queue[head]); head = next;
+
+    __set_PRIMASK(primask);
 }
-void BoardUart_Service(void)
+
+void uart_write_string(const char *str)
 {
-    HAL_StatusTypeDef result;
-    if (port == NULL || busy || head == tail) return;
-    memcpy(out, queue[tail], len[tail]);
-    busy = 1u;
-    result = HAL_UART_Transmit_IT(port, out, len[tail]);
-    if (result != HAL_OK) busy = 0u;
-    if (result != HAL_BUSY) {
-        if (result != HAL_OK) ++dropped;
-        tail = (tail + 1u) % UQ;
+    if (str != NULL)
+    {
+        uart_ring_push((const uint8_t *)str, (uint16_t)strlen(str));
     }
 }
-uint32_t BoardUart_Dropped(void) { return dropped; }
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *h) { if (h == port) busy = 0u; }
-#else
-void BoardUart_Init(UART_HandleTypeDef *h) { (void)h; }
-void BoardUart_Service(void) { }
-void BoardUart_CanFrame(unsigned bus, uint8_t tx, uint16_t id,
-                       uint8_t n, const uint8_t *data, uint32_t tick)
-{ (void)bus; (void)tx; (void)id; (void)n; (void)data; (void)tick; }
-void BoardUart_AdcSamples(const uint16_t *values, uint32_t tick)
-{ (void)values; (void)tick; }
-uint32_t BoardUart_Dropped(void) { return 0u; }
-#endif
+
+/* --------------------------------------------------------------------------
+ * Public API
+ * ------------------------------------------------------------------------ */
+void uart_init(void)
+{
+    s_head = 0U;
+    s_tail = 0U;
+    s_tx_len = 0U;
+    s_tx_busy = 0U;
+    s_last_log_tick = HAL_GetTick();
+}
+
+void uart_task(void)
+{
+    /* 1) Push pending bytes to USART1 via interrupt-driven transmit. */
+    if ((s_tx_busy == 0U) && (s_head != s_tail))
+    {
+        uint16_t chunk;
+        if (s_head > s_tail)
+        {
+            chunk = (uint16_t)(s_head - s_tail);
+        }
+        else
+        {
+            chunk = (uint16_t)(UART_RING_SIZE - s_tail);
+        }
+
+        s_tx_len  = chunk;
+        s_tx_busy = 1U;
+
+        if (HAL_UART_Transmit_IT(&huart1, &s_ring[s_tail], chunk) != HAL_OK)
+        {
+            s_tx_busy = 0U;
+            s_tx_len  = 0U;
+        }
+    }
+
+    /* 2) Every 5 seconds, log the 12 ADC samples. */
+    if ((HAL_GetTick() - s_last_log_tick) >= UART_LOG_PERIOD_MS)
+    {
+        char line[UART_LINE_MAX];
+        int n;
+        uint32_t i;
+        const uint16_t *samples = current_sense_get_samples();
+
+        s_last_log_tick = HAL_GetTick();
+
+        n = snprintf(line, sizeof(line), "[ADC] samples:");
+        for (i = 0U; (i < CURRENT_SENSE_COUNT) && (n > 0) && ((uint32_t)n < sizeof(line)); i++)
+        {
+            n += snprintf(line + n, sizeof(line) - (uint32_t)n,
+                          " %u", (unsigned int)samples[i]);
+        }
+        if ((n > 0) && ((uint32_t)n < (sizeof(line) - 2U)))
+        {
+            line[n++] = '\r';
+            line[n++] = '\n';
+            line[n]   = '\0';
+            uart_ring_push((const uint8_t *)line, (uint16_t)n);
+        }
+    }
+}
+
+void uart_send_can_event(can_bus_t bus,
+                         can_dir_t dir,
+                         uint32_t id,
+                         const uint8_t *data,
+                         uint8_t len)
+{
+    char line[UART_LINE_MAX];
+    int n;
+    uint32_t i;
+    const char *bus_name = (bus == CAN_BUS_1) ? "CAN1" : "CAN2";
+    const char *dir_name = (dir == CAN_DIR_RX) ? "RX" : "TX";
+
+    n = snprintf(line, sizeof(line), "[%s %s] ID=0x%03lX DLC=%u DATA=",
+                 bus_name, dir_name, (unsigned long)id, (unsigned int)len);
+
+    for (i = 0U; (i < len) && (n > 0) && ((uint32_t)n < sizeof(line)); i++)
+    {
+        n += snprintf(line + n, sizeof(line) - (uint32_t)n,
+                      "%02X%s", (unsigned int)data[i],
+                      (i + 1U < len) ? " " : "");
+    }
+
+    if ((n > 0) && ((uint32_t)n < (sizeof(line) - 2U)))
+    {
+        line[n++] = '\r';
+        line[n++] = '\n';
+        line[n]   = '\0';
+        uart_ring_push((const uint8_t *)line, (uint16_t)n);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * HAL UART callbacks (interrupt context)
+ * ------------------------------------------------------------------------ */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart1)
+    {
+        s_tail = (uint16_t)((s_tail + s_tx_len) % UART_RING_SIZE);
+        s_tx_busy = 0U;
+        s_tx_len  = 0U;
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart1)
+    {
+        /* Recover from UART error without blocking. */
+        s_tx_busy = 0U;
+        s_tx_len  = 0U;
+    }
+}

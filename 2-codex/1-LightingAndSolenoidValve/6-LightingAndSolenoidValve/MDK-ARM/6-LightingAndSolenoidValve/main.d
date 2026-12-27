@@ -34,4 +34,5 @@
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_uart.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_hcd.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_ll_usb.h ..\MyApp\can.h \
-  ..\MyApp\digital_out.h ..\MyApp\current_sense.h ..\MyApp\uart.h
+  C:\Keil_v5\ARM\ARMCLANG\include\stdbool.h ..\MyApp\digital_out.h \
+  ..\MyApp\current_sense.h ..\MyApp\uart.h
