@@ -4,8 +4,8 @@
 #define CM_INPUT_COUNT          12U
 #define CM_ADC_TIMEOUT_MS       10U
 #define CM_ADC_FULL_SCALE       4095U
-#define CM_ZERO_SCAN_COUNT      64U
-#define CM_ZERO_SCAN_PERIOD_MS  50U
+#define CM_ZERO_SCAN_COUNT      32U
+#define CM_ZERO_SCAN_PERIOD_MS  20U
 #define CM_MEDIAN_SAMPLE_COUNT  5U
 
 /* One complete scan of all 12 inputs is stored every 10 ms. */
@@ -18,7 +18,7 @@
 /* Nominal CC6900SO-30A sensitivity at the sensor output, at 5 V. */
 #define CM_CC6900_V_PER_AMP     0.06187f
 
-/* Sampling time (144 cycles), scan mode, continuous conversion and the rank
+/* Sampling time (480 cycles), scan mode, continuous conversion and the rank
  * order are configured in CubeMX (ADC1 -> Parameter Settings).
  * Rank 1..12 must be IN10, IN11, IN12, IN13, IN0, IN1, IN2, IN3, IN4, IN5,
  * IN6, IN7 (PC0..PC3, PA0..PA7) so that rank N matches input N (1..12).
@@ -425,8 +425,7 @@ HAL_StatusTypeDef CurrentMeasurement_ReadCC6900(
     const float current_a = (delta_raw * vref)
         / ((float)CM_ADC_FULL_SCALE * CM_CC6900_V_PER_AMP);
 
-    /* On CH01, the defined positive direction lowers the ADC reading. */
-    *amps = (input == 1U) ? -current_a : current_a;
+    *amps = -current_a;
 
     return HAL_OK;
 }

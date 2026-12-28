@@ -46,6 +46,29 @@ static GPIO_PinState DigitalOutput_GetLevel(const DigitalOutput_Pin *output)
            : GPIO_PIN_RESET;
 }
 
+/* Sets all 12 outputs from a 16-bit mask.
+ * Bit 0 -> output 1, bit 1 -> output 2, ... bit 11 -> output 12.
+ * Bit set = ON, bit clear = OFF. Bits 12..15 are ignored. */
+void DigitalOutput_SetAll(uint16_t mask)
+{
+    uint8_t number;
+
+    for (number = 1U; number <= DIGITAL_OUTPUT_COUNT; ++number)
+    {
+        const uint16_t bit = (uint16_t)(1U << (number - 1U));
+
+        if ((mask & bit) != 0U)
+        {
+            DigitalOutput_On(number);
+        }
+        else
+        {
+            DigitalOutput_Off(number);
+        }
+    }
+}
+
+
 static void DigitalOutput_Write(uint8_t number, GPIO_PinState state)
 {
     const DigitalOutput_Pin *output;

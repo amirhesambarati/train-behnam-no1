@@ -81,7 +81,9 @@ static void MX_USB_OTG_FS_HCD_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+// temporary
+static uint32_t last_toggle_ms = 0U;
+static uint8_t  all_on = 0U;
 /* USER CODE END 0 */
 
 /**
@@ -137,7 +139,7 @@ CurrentMeasurement_SetAllOnCompensation(0U);
 /* Let the sensors settle while servicing the UART queue. */
 const uint32_t settle_start_ms = HAL_GetTick();
 
-while ((uint32_t)(HAL_GetTick() - settle_start_ms) < 2000U)
+while ((uint32_t)(HAL_GetTick() - settle_start_ms) < 200U)
 {
     UART_TX_Task();
 }
@@ -158,44 +160,28 @@ if (off_status != HAL_OK)
 /* Outputs stay OFF until the normal application commands them. */
 printf("Current monitor ready. Using OFF zero profile.\r\n");
 UART_TX_Task();
-My_App_init();
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+		uint32_t now = HAL_GetTick();
 
+    if ((uint32_t)(now - last_toggle_ms) >= 5000U)
+        {
+            last_toggle_ms = now;
+            all_on = (all_on == 0U) ? 1U : 0U;
+            DigitalOutput_SetAll(all_on ? 0x0FFFU : 0x0000U);
+        }
 		
 		CurrentMeasurement_Task();
     CurrentMonitor_Task();
-		
+		UART_TX_Task();
     /* USER CODE END WHILE */
 
-CanLog_RxTask();
-
-#if CAN_TEST_TX
-{
-    static uint32_t last_tx_ms = 0U;
-    uint32_t now = HAL_GetTick();
-
-    if ((uint32_t)(now - last_tx_ms) >= 1000U)
-    {
-        last_tx_ms = now;
-
-        CanLogStatus s1 = CanLog1("B2 C1");
-        CanLogStatus s2 = CanLog2("B2 C2");
-
-        if (s1 != CAN_LOG_OK || s2 != CAN_LOG_OK)
-        {
-            printf("CAN queue error: C1=%d C2=%d\r\n", (int)s1, (int)s2);
-        }
-    }
-}
-#endif
-
-	UART_TX_Task();
-
+    /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
 }
@@ -286,7 +272,7 @@ static void MX_ADC1_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_10;
   sConfig.Rank = 1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_144CYCLES;
+  sConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();

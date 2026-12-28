@@ -1,13 +1,13 @@
 7-currentmeasurement-dma/currentmonitor.o: ..\MyApp\CurrentMonitor.c \
-  ..\MyApp\CurrentMonitor.h ..\MyApp\CurrentMeasurement.h \
-  ..\Core\Inc\main.h ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal.h \
+  ..\MyApp\CurrentMonitor.h C:\Keil_v5\ARM\ARMCLANG\include\stdint.h \
+  ..\MyApp\CurrentMeasurement.h ..\Core\Inc\main.h \
+  ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal.h \
   ..\Core\Inc\stm32f4xx_hal_conf.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_rcc.h \
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_hal_def.h \
   ..\Drivers\CMSIS\Device\ST\STM32F4xx\Include\stm32f4xx.h \
   ..\Drivers\CMSIS\Device\ST\STM32F4xx\Include\stm32f407xx.h \
   ..\Drivers\CMSIS\Include\core_cm4.h \
-  C:\Keil_v5\ARM\ARMCLANG\include\stdint.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\7-CurrentMeasurement-DMA\Drivers\CMSIS\Include\cmsis_version.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\7-CurrentMeasurement-DMA\Drivers\CMSIS\Include\cmsis_compiler.h \
   E:\github\train-behnam-no1\2-codex\1-LightingAndSolenoidValve\7-CurrentMeasurement-DMA\Drivers\CMSIS\Include\cmsis_armclang.h \
