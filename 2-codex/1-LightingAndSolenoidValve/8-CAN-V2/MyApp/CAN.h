@@ -36,6 +36,10 @@ extern "C" {
 #define CAN_PROTO_STATUS_OK         0x01U   /* channel is healthy          */
 #define CAN_PROTO_STATUS_SHORT      0x00U   /* short circuit, latched      */
 
+/* Debug logging: 1 = print every CAN event on the console UART,
+ * 0 = remove all printf from the module (release build). */
+#define CAN_PROTO_DEBUG             1
+
 #define CAN_PROTO_ALL_MASK          0x0FFFU
 
 /* Return values */
@@ -64,6 +68,12 @@ void CanProto_Task(void);
 
 /* 1 when the channel is latched OFF by a short circuit. */
 uint8_t CanProto_IsLatched(uint8_t number);
+
+#if (CAN_PROTO_DEBUG)
+/* Prints the last raw frame received on each port (call from the main loop,
+ * never from an interrupt, e.g. on a button press or every few seconds). */
+void CanProto_DebugPrintLastRx(void);
+#endif
 
 #ifdef __cplusplus
 }

@@ -149,7 +149,7 @@ float DigitalOutput_GetCurrent(uint8_t number)
 
 void DigitalOutput_Task(void)
 {
-		if ((uint32_t)(HAL_GetTick() - last_ctrl_ms) > 1U) { return; }
+		if ((uint32_t)(HAL_GetTick() - last_ctrl_ms) <= 1U) { return; }
     uint8_t number;
 
     for (number = 1U; number <= DIGITAL_OUTPUT_COUNT; ++number)

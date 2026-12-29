@@ -152,7 +152,12 @@ int main(void)
     Error_Handler();
 	}
 	
-	if(CanProto_Init(&hcan1, &hcan2) != CAN_PROTO_OK) { Error_Handler(); }
+	if (CanProto_Init(&hcan1, &hcan2) != CAN_PROTO_OK)
+	{
+    printf("CAN protocol init FAILED\r\n");
+    UART_TX_Task();
+		Error_Handler();
+	}
 	/* Outputs stay OFF until the normal application commands them. */
 	printf("Current monitor ready. Using OFF zero profile.\r\n");
 	UART_TX_Task();
@@ -166,11 +171,25 @@ int main(void)
 		uint32_t now = HAL_GetTick();
 
     
-		DigitalOutput_Task();
+		
 		CurrentMeasurement_Task();
     CurrentMonitor_Task();
+		DigitalOutput_Task();
 		CanProto_Task();
+		#if (CAN_PROTO_DEBUG)
+		{
+    static uint32_t last_dbg_ms = 0U;
+    uint32_t now = HAL_GetTick();
+    if ((uint32_t)(now - last_dbg_ms) >= 5000U) {
+        last_dbg_ms = now;
+        CanProto_DebugPrintLastRx();
+    }
+		}
+		#endif
 		UART_TX_Task();
+		
+		
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

@@ -88,7 +88,14 @@ void UART_TX_Task(void)
     }
 
 
-    if(count == 0) return;
+    if(count == 0)
+    {
+        /* Nothing to send: release the flag, otherwise TX stays stuck forever. */
+        __disable_irq();
+        tx_busy = 0;
+        __enable_irq();
+        return;
+    }
 
 		if(HAL_UART_Transmit_DMA(&huart1, dma_buf, count) == HAL_OK)
 		{
@@ -98,7 +105,9 @@ void UART_TX_Task(void)
 		}
 		else
 		{
+				__disable_irq();
 				tx_busy = 0;
+				__enable_irq();
 		}
 		}
 
