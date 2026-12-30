@@ -139,28 +139,21 @@ int main(void)
 		(void)CANM_ProcessContinuous();
 		UART_TX_Task();
 		
-		if(HAL_GetTick() - now > 5000){
-			now = HAL_GetTick();
-			if(flag == 0){
-				CANM_SignalCommands[12] = 2u;
-				CANM_SignalCommands[13] = 1u;
-				CANM_SignalCommands[14] = 1u;
-				CANM_SignalCommands[15] = 2u;
-				CANM_SignalCommands[16] = 1u;
-				CANM_SignalCommands[17] = 2u;
-				
-				flag = 1;
-			}	
-			else{
-				CANM_SignalCommands[12] = 0u;
-				CANM_SignalCommands[13] = 0u;
-				CANM_SignalCommands[14] = 0u;
-				CANM_SignalCommands[15] = 0u;
-				CANM_SignalCommands[16] = 0u;
-				CANM_SignalCommands[17] = 0u;
-				flag = 0;
-			}	
+		
+		for(int i = 0; i < 14; i++) {
+			if(CANM_PushButtons[0][i] == 1u) CANM_PushLampCommands[0][i] = 1u;
+			else CANM_PushLampCommands[0][i] = 0u;
 		}	
+			
+		//if(HAL_GetTick() - now > 5000){
+		//	now = HAL_GetTick();
+		//	if(flag == 0){
+		//		flag = 1;
+		//	}	
+		//	else{
+		//		flag = 0;
+		//	}	
+		//}	
   }
   /* USER CODE END 3 */
 }
