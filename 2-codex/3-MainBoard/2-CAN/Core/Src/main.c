@@ -140,10 +140,14 @@ int main(void)
 		UART_TX_Task();
 		
 		
-		for(int i = 0; i < 14; i++) {
-			if(CANM_PushButtons[0][i] == 1u) CANM_PushLampCommands[0][i] = 1u;
-			else CANM_PushLampCommands[0][i] = 0u;
-		}	
+		if (CANM_Results[CANM_PUSH_120].status == CANM_OK)
+    {
+        for (unsigned i = 0; i < CANM_PUSH_COUNT; ++i)
+        {
+            CANM_PushLampCommands[0][i] =
+                (CANM_PushButtons[0][i] == 1u) ? 1u : 0u;
+        }
+    }
 			
 		//if(HAL_GetTick() - now > 5000){
 		//	now = HAL_GetTick();

@@ -38,4 +38,5 @@
   ..\Drivers\STM32F4xx_HAL_Driver\Inc\stm32f4xx_ll_usb.h \
   C:\Keil_v5\ARM\ARMCLANG\include\stdbool.h \
   C:\Keil_v5\ARM\ARMCLANG\include\string.h \
-  C:\Keil_v5\ARM\ARMCLANG\include\stdio.h
+  C:\Keil_v5\ARM\ARMCLANG\include\stdio.h ..\MyApp\STM32PrintfUART.h \
+  ..\Core\Inc\main.h

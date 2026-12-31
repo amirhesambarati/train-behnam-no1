@@ -7,6 +7,7 @@
 #endif
 #if CANM_DEBUG
 #include <stdio.h>
+#include "STM32PrintfUART.h"
 #endif
 
 /* Shared bxCAN filter banks: CAN1 = 0..13, CAN2 = 14..27. */
@@ -20,8 +21,8 @@ typedef struct {
 } Slave;
 static const Slave slaves[CANM_SLAVE_COUNT] = {
     {0x100, 0x200, 6u, 2u, 2u, 1u}, {0x110, 0x210, 6u, 2u, 2u, 1u},
-    {0x120, 0x220, 7u, 2u, 4u, 2u}, {0x130, 0x230, 7u, 2u, 4u, 2u},
-    {0x140, 0x240, 6u, 3u, 3u, 2u}
+    {0x120, 0x220, 7u, 2u, 4u, CANM_LAMP_ON}, {0x130, 0x230, 7u, 2u, 4u, CANM_LAMP_ON},
+    {0x140, 0x240, 6u, 3u, 3u, CANM_LAMP_ON}
 };
 typedef enum { IDLE, NEXT, SEND, TX_PENDING, REPLY } Phase;
 static CAN_HandleTypeDef *ports[2];
@@ -49,39 +50,45 @@ static volatile uint32_t stamp, mailbox, errors[2];
 typedef enum { D_QUEUE, D_DONE, D_LATE, D_ADD_FAIL, D_SEND_TO,
                D_TX_TO, D_RX, D_RX_TO, D_OK } DebugKind;
 typedef struct {
-    uint32_t tick, detail, reg;
-    uint16_t id;
-    uint8_t bus, part, kind;
+    uint32_t tick, detail, reg, id;
+    uint8_t bus, part, kind, dlc, len, ext, remote, data[8];
 } DebugEvent;
-static DebugEvent debug_q[32];
+#define DEBUG_CAP 128u
+static DebugEvent debug_q[DEBUG_CAP];
 static volatile uint8_t debug_head, debug_tail;
-static bool debug_scan, debug_started;
-static uint32_t debug_last_scan, debug_last_print;
+static volatile uint32_t debug_dropped;
 
-/* Producers run either in Process with IRQs masked, or in CAN callbacks.
- * Save/restore PRIMASK to serialize producers across CAN IRQ priorities. */
-static void debug_record(DebugKind kind, uint16_t id, uint8_t part,
-                         uint32_t detail, uint32_t reg)
+static void debug_capture(DebugKind kind, uint8_t bus, uint32_t id, uint8_t part,
+                          uint32_t detail, uint32_t reg, const uint8_t *data,
+                          uint32_t dlc, bool ext, bool remote)
 {
     uint32_t key = __get_PRIMASK();
     uint8_t next;
     __disable_irq();
-    if (debug_scan && slave < CANM_PUSH_120) {
-        next = (uint8_t)((debug_head + 1u) % 32u);
-        if (next != debug_tail) {
-            DebugEvent *e = &debug_q[debug_head];
-            e->tick = HAL_GetTick();
-            e->id = id;
-            e->bus = port + 1u;
-            e->part = part;
-            e->kind = (uint8_t)kind;
-            e->detail = detail;
-            e->reg = reg;
-            debug_head = next;
-        }
+    next = (uint8_t)((debug_head + 1u) % DEBUG_CAP);
+    if (next != debug_tail) {
+        DebugEvent *e = &debug_q[debug_head];
+        e->tick = HAL_GetTick();
+        e->id = id;
+        e->bus = bus;
+        e->part = part;
+        e->kind = (uint8_t)kind;
+        e->detail = detail;
+        e->reg = reg;
+        e->dlc = (uint8_t)dlc;
+        e->ext = ext;
+        e->remote = remote;
+        e->len = data && !remote ? (uint8_t)(dlc > 8u ? 8u : dlc) : 0u;
+        if (e->len != 0u) memcpy(e->data, data, e->len);
+        debug_head = next;
+    } else {
+        ++debug_dropped;
     }
     __set_PRIMASK(key);
 }
+
+#define debug_record(kind, id, part, detail, reg) \
+    debug_capture(kind, port + 1u, id, part, detail, reg, NULL, 0u, false, false)
 
 static void debug_flush_one(void)
 {
@@ -89,17 +96,43 @@ static void debug_flush_one(void)
         "QUEUE", "TX_OK", "TX_LATE", "ADD_FAIL", "SEND_TO",
         "TX_TO", "RX", "RX_TO", "OK"
     };
-    uint32_t now = HAL_GetTick();
+    static const char hex[] = "0123456789ABCDEF";
+    static uint32_t reported;
+    uint32_t dropped = debug_dropped;
+    char line[112];
+    int n;
     DebugEvent e;
-    if (debug_tail == debug_head || (uint32_t)(now - debug_last_print) < 100u) return;
-    /* Producer never overwrites an unread slot. */
+    uint8_t i;
+    if (dropped != reported) {
+        n = snprintf(line, sizeof line, "CAN LOG_DROP=%lu\r\n", (unsigned long)dropped);
+        if (n <= 0 || (size_t)n >= sizeof line || !UART_LogTryWrite(line, (size_t)n)) return;
+        reported = dropped;
+    }
+    if (debug_tail == debug_head) return;
     e = debug_q[debug_tail];
-    debug_tail = (uint8_t)((debug_tail + 1u) % 32u);
-    debug_last_print = now;
-    printf("CAN t=%lu b=%u id=%03X p=%u %s x=%lX r=%lX\r\n",
-           (unsigned long)e.tick, (unsigned)e.bus, (unsigned)e.id,
-           (unsigned)e.part, names[e.kind], (unsigned long)e.detail,
-           (unsigned long)e.reg);
+    if (e.kind == D_QUEUE || e.kind == D_RX) {
+        n = snprintf(line, sizeof line, "CAN t=%lu b=%u %s id=%0*lX %s %s dlc=%u data=",
+                     (unsigned long)e.tick, (unsigned)e.bus,
+                     e.kind == D_QUEUE ? "TX_QUEUE" : "RX",
+                     e.ext ? 8 : 3, (unsigned long)e.id, e.ext ? "EXT" : "STD",
+                     e.remote ? "RTR" : "DATA", (unsigned)e.dlc);
+        if (n < 0 || (size_t)n + 3u * e.len + 2u > sizeof line) return;
+        for (i = 0; i < e.len; ++i) {
+            if (i != 0u) line[n++] = ' ';
+            line[n++] = hex[e.data[i] >> 4];
+            line[n++] = hex[e.data[i] & 15u];
+        }
+        line[n++] = '\r';
+        line[n++] = '\n';
+    } else {
+        n = snprintf(line, sizeof line, "CAN t=%lu b=%u id=%03lX p=%u %s x=%lX r=%lX\r\n",
+                     (unsigned long)e.tick, (unsigned)e.bus, (unsigned long)e.id,
+                     (unsigned)e.part, names[e.kind], (unsigned long)e.detail,
+                     (unsigned long)e.reg);
+        if (n <= 0 || (size_t)n >= sizeof line) return;
+    }
+    if (UART_LogTryWrite(line, (size_t)n))
+        debug_tail = (uint8_t)((debug_tail + 1u) % DEBUG_CAP);
 }
 #else
 #define debug_record(kind, id, part, detail, reg) ((void)0)
@@ -207,16 +240,6 @@ static bool start_scan(bool reset_results)
     }
     slave = 0u;
     port = 0u;
-#if CANM_DEBUG
-    {
-        uint32_t tick = HAL_GetTick();
-        debug_scan = !debug_started || (uint32_t)(tick - debug_last_scan) >= 5000u;
-        if (debug_scan) {
-            debug_started = true;
-            debug_last_scan = tick;
-        }
-    }
-#endif
     phase = NEXT;
     return true;
 }
@@ -308,7 +331,9 @@ static void send_frame(uint32_t now)
     }
     mailbox = mb;
     phase = TX_PENDING;
-    debug_record(D_QUEUE, (uint16_t)header.StdId, frame, mb, header.DLC);
+#if CANM_DEBUG
+    debug_capture(D_QUEUE, port + 1u, header.StdId, frame, mb, 0u, data, header.DLC, false, false);
+#endif
 }
 
 void CANM_Process(void)
@@ -351,13 +376,16 @@ void CANM_Process(void)
     __set_PRIMASK(key);
 #if CANM_DEBUG
     /* Main context only; printf must never run with IRQs masked. */
-    if (key == 0u && phase == IDLE) debug_flush_one();
+    if (key == 0u && __get_IPSR() == 0u) debug_flush_one();
 #endif
 }
 
 bool CANM_ProcessContinuous(void)
 {
-    if (phase == IDLE && !start_scan(false)) return false;
+    if (phase == IDLE && !start_scan(false)) {
+        CANM_Process(); /* Keep draining logs even if commands are invalid. */
+        return false;
+    }
     CANM_Process();
     return true;
 }
@@ -394,6 +422,12 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h)
         const Slave *s;
         uint32_t now;
         if (HAL_CAN_GetRxMessage(h, CAN_RX_FIFO0, &header, data) != HAL_OK) break;
+#if CANM_DEBUG
+        debug_capture(D_RX, h == ports[0] ? 1u : 2u,
+                      header.IDE == CAN_ID_STD ? header.StdId : header.ExtId,
+                      0u, 0u, 0u, data, header.DLC,
+                      header.IDE != CAN_ID_STD, header.RTR != CAN_RTR_DATA);
+#endif
         if (phase != TX_PENDING && phase != REPLY && !(phase == SEND && frame > 0u)) continue;
         s = &slaves[slave];
         if (ports[port] != h || header.IDE != CAN_ID_STD || header.RTR != CAN_RTR_DATA ||
@@ -413,7 +447,6 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h)
         if ((rx_mask & bit) != 0u) continue;
         memcpy(rx + s->width * part, data, s->width);
         rx_mask |= bit;
-        debug_record(D_RX, header.StdId, part, rx_mask, header.DLC);
     }
 }
 

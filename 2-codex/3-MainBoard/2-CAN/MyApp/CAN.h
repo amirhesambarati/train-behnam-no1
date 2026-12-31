@@ -15,8 +15,8 @@ typedef enum {
     CANM_IO_100 = 0, CANM_IO_110, CANM_PUSH_120, CANM_PUSH_130, CANM_SIGNAL_140
 } CANM_Slave;
 
-/* Lamp commands; legacy outputs accept only 0 and 1. */
-typedef enum { CANM_LAMP_OFF = 0, CANM_LAMP_BLINK, CANM_LAMP_ON } CANM_LampCommand;
+/* Push-button and signal lamps use these wire values. Digital outputs use 0/1. */
+typedef enum { CANM_LAMP_OFF = 0, CANM_LAMP_BLINK = 1, CANM_LAMP_ON = 2 } CANM_LampCommand;
 typedef enum {
     CANM_NOT_RUN = 0,
     CANM_PENDING,

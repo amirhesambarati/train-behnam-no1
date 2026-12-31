@@ -7,8 +7,8 @@
 static CAN_HandleTypeDef *a,*b;
 static uint32_t io_tick,di_tick,log_tick,command_tick;
 static uint8_t mode_value,ready,started,has_command,adc_started;
-static void command(uint16_t mask,uint32_t stamp) {
-    DO_Command(mask); command_tick=stamp; has_command=1;
+static void command(uint32_t commands,uint32_t stamp) {
+    DO_Command(commands); command_tick=stamp; has_command=1;
 }
 void Panel_Init(ADC_HandleTypeDef *adc,CAN_HandleTypeDef *can1,CAN_HandleTypeDef *can2) {
     DO_Init(); a=can1; b=can2;
@@ -40,7 +40,7 @@ void Panel_Task(void) {
     if(ready) PC_TxTask();
     UART_TX_Task();
 #if PANEL_LOG
-    if(now-log_tick>=1000u) {
+    if(now-log_tick>=500u) {
         log_tick=now;
         printf("MODE=%u stable=%u CAN=%u ADC=%u DI=%04X DO=%04X L=%04X\r\n",
           (unsigned)mode_value,(unsigned)started,(unsigned)ready,(unsigned)CM_Healthy(now),

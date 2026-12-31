@@ -56,14 +56,15 @@ static void trace_task(void) {
 #define RX_N 16u
 #define JOB_N 8u
 #define MAILBOXES (CAN_TX_MAILBOX0|CAN_TX_MAILBOX1|CAN_TX_MAILBOX2)
-typedef struct { uint32_t t; uint8_t group,bits; } Rx;
+typedef struct { uint32_t t; uint16_t bits; uint8_t group; } Rx;
 typedef struct {
     CAN_HandleTypeDef *h;
     volatile uint8_t head,tail,done,loss;
     volatile uint32_t mailbox;
     volatile PC_Stats s;
     Rx rx[RX_N];
-    uint8_t have,part[2], jhead,jtail,slot,waiting,drain;
+    uint16_t part[2];
+    uint8_t have, jhead,jtail,slot,waiting,drain;
     uint32_t time[2], job[JOB_N];
     uint8_t data[8];
     uint32_t epochs[7];
@@ -106,12 +107,12 @@ void PC_RxISR(CAN_HandleTypeDef *h) {
                    r.DLC,data);
         if(r.IDE!=CAN_ID_STD || r.RTR!=CAN_RTR_DATA || r.DLC!=8 ||
            r.StdId<rxbase || r.StdId>rxbase+1u || data[7]!=r.StdId-rxbase) { ++p->s.invalid; continue; }
-        uint8_t bits=0; unsigned j=0;
-        for(;j<7 && data[j]<=1;j++) bits|=(uint8_t)(data[j]<<j);
+        uint16_t bits=0; unsigned j=0;
+        for(;j<7 && data[j]<=2u;j++) bits|=(uint16_t)((uint32_t)data[j]<<(2u*j));
         if(j!=7) { ++p->s.invalid; continue; }
         unsigned next=(p->head+1u)%RX_N;
         if(next==p->tail) { ++p->s.drop; p->loss=1; continue; }
-        p->rx[p->head]=(Rx){HAL_GetTick(),data[7],bits};
+        p->rx[p->head]=(Rx){HAL_GetTick(),bits,data[7]};
         __DMB(); p->head=(uint8_t)next;
     }
 }
@@ -147,7 +148,8 @@ void PC_RxTask(void) {
         p->part[g]=r.bits; p->time[g]=r.t; p->have|=(uint8_t)(1u<<g);
         if(p->have!=3) continue;
         p->have=0; ++p->s.pairs;
-        apply((uint16_t)(p->part[0]|((uint16_t)p->part[1]<<7)),r.t);
+        /* Two bits per lamp, seven lamps per frame. */
+        apply((uint32_t)p->part[0]|((uint32_t)p->part[1]<<14),r.t);
         unsigned next=(p->jhead+1u)%JOB_N;
         if(next==p->jtail) { ++p->s.drop; continue; }
         p->job[p->jhead]=r.t; p->jhead=(uint8_t)next;
@@ -170,7 +172,7 @@ static void tx(Port *p) {
         trace_push((unsigned)(p-ports),done==1u?1u:2u,txbase+p->slot,8u,p->data);
         if(done!=1) { finish(p,1); return; }
         ++p->s.tx;
-        if(p->slot<2) DI_Confirm(p->slot,p->data,p->epochs);
+        if(p->slot>=2u) DI_Confirm((uint8_t)(p->slot-2u),p->data,p->epochs);
         if(++p->slot==4) { finish(p,0); return; }
     }
     /* Tick quantization: +1 guarantees no start before a nominal 10 ms. */
@@ -183,13 +185,14 @@ static void tx(Port *p) {
         finish(p,1); return;
     }
     if(p->waiting || !HAL_CAN_GetTxMailboxesFreeLevel(p->h)) return;
-    if(p->slot<2) DI_Build(p->slot,p->data,p->epochs);
-    else {
+    if(p->slot<2u) {
         uint16_t faults=DO_Latched();
         uint8_t healthy=CM_Healthy(HAL_GetTick());
-        for(unsigned j=0;j<7;j++) p->data[j]=(uint8_t)(healthy && !(faults&(1u<<(7u*(p->slot-2u)+j))));
-        p->data[7]=(uint8_t)(p->slot+1u);
+        for(unsigned j=0;j<7;j++) p->data[j]=(uint8_t)(healthy && !(faults&(1u<<(7u*p->slot+j))));
+    } else {
+        DI_Build((uint8_t)(p->slot-2u),p->data,p->epochs);
     }
+    p->data[7]=p->slot;
     CAN_TxHeaderTypeDef h={0}; h.StdId=txbase+p->slot; h.IDE=CAN_ID_STD; h.RTR=CAN_RTR_DATA; h.DLC=8;
     uint32_t mailbox, key=Panel_Lock();
     if(HAL_CAN_AddTxMessage(p->h,&h,p->data,&mailbox)==HAL_OK) {

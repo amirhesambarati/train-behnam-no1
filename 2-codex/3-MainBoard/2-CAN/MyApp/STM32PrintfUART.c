@@ -66,6 +66,27 @@ int fputc(int ch, FILE *f)
     return ch;
 }
 
+int UART_LogTryWrite(const char *data, size_t len)
+{
+    uint32_t key = __get_PRIMASK();
+    uint16_t pos;
+    size_t free_bytes;
+    __disable_irq();
+    pos = head;
+    free_bytes = (tail + UART_BUFFER_SIZE - pos - 1u) % UART_BUFFER_SIZE;
+    if (len > free_bytes) {
+        __set_PRIMASK(key);
+        return 0;
+    }
+    while (len-- != 0u) {
+        uart_buffer[pos] = (uint8_t)*data++;
+        pos = (pos + 1u) % UART_BUFFER_SIZE;
+    }
+    head = pos;
+    __set_PRIMASK(key);
+    return 1;
+}
+
 void UART_TX_Task(void)
 {
 
@@ -115,7 +136,6 @@ void UART_TX_Task(void)
 		{
 				if(huart->Instance == USART1)
 				{
-						tx_busy = 0;
-						UART_TX_Task(); 
+						tx_busy = 0; /* The main loop schedules the next DMA transfer. */
 				}
 		}
