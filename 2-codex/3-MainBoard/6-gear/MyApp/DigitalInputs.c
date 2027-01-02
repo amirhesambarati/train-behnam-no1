@@ -2,6 +2,11 @@
 #include "main.h"  /* CubeMX GPIO labels */
 #include <stddef.h>
 
+//if ((DIN_Stable.valid_mask & (1u << DIN_SWITCH_START)) != 0u) {
+//    uint8_t start_active = DIN_Stable.state[DIN_SWITCH_START];
+    /* 1 = ????? 0 = ??????? */
+//}
+
 /* Board defaults, in DIN_Input order. Adjust labels and polarity here. */
 static const DIN_PinConfig digital_pins[DIN_COUNT] = {
     { switch_on_GPIO_Port,    switch_on_Pin,    GPIO_PIN_SET },

@@ -27,6 +27,8 @@
 #include "CAN.h"
 #include "Lamp.h"
 #include "SpeedAndRpm.h"
+#include "Gear.h"
+#include "Pressure.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -145,6 +147,7 @@ int main(void)
   }
 	Lamp_Init();
 	SR_Init();
+	Pressure_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -158,6 +161,7 @@ int main(void)
 		DIN_Task();
 		Lamp_Task();
 		SR_Task();
+		Pressure_Task();
 		(void)CANM_ProcessContinuous();
 		UART_TX_Task();
 		

@@ -424,10 +424,17 @@
               <FileType>1</FileType>
               <FilePath>..\MyApp\STM32PrintfUART.c</FilePath>
             </File>
+            <File>
+              <FileName>Gear.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\MyApp\Gear.c</FilePath>
+            </File>
+            <File>
+              <FileName>Pressure.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\MyApp\Pressure.c</FilePath>
+            </File>
           </Files>
-        </Group>
-        <Group>
-          <GroupName>::CMSIS</GroupName>
         </Group>
         <Group>
           <GroupName>Application/User/Core</GroupName>
@@ -573,6 +580,9 @@
               <FilePath>../Core/Src/system_stm32f4xx.c</FilePath>
             </File>
           </Files>
+        </Group>
+        <Group>
+          <GroupName>::CMSIS</GroupName>
         </Group>
       </Groups>
     </Target>

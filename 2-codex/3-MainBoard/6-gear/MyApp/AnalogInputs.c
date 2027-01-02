@@ -1,5 +1,8 @@
 #include "AnalogInputs.h"
 
+
+//uint16_t pressure_avg = ain.pressure_filtered[sensor];
+//uint16_t joystick_avg = ain.filtered[AIN_JOYSTICK_1_X];
 /* Nine readings leave time for the remaining ranks and DMA servicing
  * even when an input changes immediately after its sampling instant. */
 #define AIN_FILTER_WINDOW 8u

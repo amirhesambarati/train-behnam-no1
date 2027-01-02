@@ -11,7 +11,7 @@ void DI_Sample(void) {
         if(high==((pressed>>i)&1u)) { run[i]=0; continue; }
         if(++run[i]<10) continue;
         run[i]=0;
-        if(high) { pressed|=bit; remaining[i]=5; ++epoch[i]; }
+        if(high) { pressed|=bit; remaining[i]=2; ++epoch[i]; }
         else pressed &= (uint16_t)~bit;
     }
 }
